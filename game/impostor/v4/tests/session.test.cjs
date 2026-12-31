@@ -1,0 +1,211 @@
+'use strict';
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const { loadGame } = require('./dom.cjs');
+const classic = require('../game-core.js');
+const time = require('../time-core.js');
+
+for (const [file, core] of [['index.html', classic], ['time.html', time]]) {
+  const { app } = loadGame(file, core);
+  const open = (t, ...args) => {
+    const a = app(...args);
+    t.after(a.close);
+    return a;
+  };
+  const key = core.STORAGE_KEY;
+  test(file + ': V3 mid-handoff migrates only on continue, V4 takes precedence afterwards', t => {
+    const a = open(t);
+    a.start();
+    a.input('entry-name', 'Pierwszy');
+    a.click('entry-confirm');
+    a.hold();
+    a.click('secret-hide');
+    a.input('entry-name', 'Drugi');
+    a.click('entry-confirm');
+    const v3 = a.saved();
+    delete v3.mode;
+    v3.version = 3;
+    if (core === time) {
+      v3.round.starterId = v3.players[0].id;
+      v3.usedWords = [classic.wordKey(v3.round.word)];
+    } else {
+      v3.settings.selectedWordSets = ['absurd', 'animal'];
+      v3.round.word = { word: 'Absurdalne', category: 'Stara paczka', hint: 'Wskazówka' };
+    }
+    const b = open(t, null, { v3 });
+    assert.equal(b.saved(), null);
+    b.click('btn-continue');
+    assert.equal(b.saved().version, 4);
+    assert.equal(b.saved().round.id, v3.round.id);
+    assert.equal(b.el('secret-player').textContent, 'Drugi');
+    assert.equal(b.el('secret-content').hidden, true);
+    assert.deepEqual(b.saved().round.word, v3.round.word);
+    assert.deepEqual(b.saved().round.impostorIds, v3.round.impostorIds);
+    if (core === classic) assert.deepEqual(b.saved().settings.selectedWordSets, ['animal']);
+    b.hold();
+    b.click('secret-hide');
+    assert.equal(b.w.localStorage.getItem(core.V3_KEY), JSON.stringify(v3));
+    const c = open(t, b.saved(), { v3 });
+    c.click('btn-continue');
+    assert.equal(c.el('entry-person').textContent, 'Jula');
+  });
+
+  test(file + ': stale result cannot overwrite a newer round even before the storage event arrives', t => {
+    const a = open(t);
+    a.start();
+    a.finishEntry();
+    a.click('btn-new-round');
+    const previous = a.saved();
+    const b = open(t, previous);
+    b.click('btn-continue');
+    b.click('btn-new-round');
+    b.click('res-no');
+    const current = b.saved();
+    a.w.localStorage.setItem(key, JSON.stringify(current));
+    a.click('res-yes');
+    assert.deepEqual(a.saved(), current);
+    assert.equal(a.visible('res-yes'), false);
+    a.click('btn-continue');
+    a.w.dispatchEvent(new a.w.StorageEvent('storage', { key, newValue: JSON.stringify(previous) }));
+    assert.equal(a.visible('secret-show'), true);
+    assert.equal(a.saved().round.id, current.round.id);
+    a.hold();
+    a.w.localStorage.clear();
+    a.w.dispatchEvent(new a.w.StorageEvent('storage', { key: null }));
+    assert.equal(a.el('secret-content').textContent.trim(), '');
+    assert.equal(a.visible('btn-continue'), true);
+    assert.equal(a.el('btn-continue').disabled, true);
+    a.click('secret-hide');
+    assert.equal(a.saved(), null);
+  });
+
+  test(file + ': a transient quota failure retries the complete state without awarding twice', t => {
+    const a = open(t);
+    a.start();
+    a.finishEntry();
+    const old = a.saved();
+    const write = a.w.Storage.prototype.setItem;
+    a.w.Storage.prototype.setItem = () => { throw Error('quota'); };
+    a.click('btn-new-round');
+    a.click('res-yes');
+    a.click('res-yes');
+    assert.deepEqual(a.saved(), old);
+    assert.equal(a.el('storage-notice').hidden, false);
+    a.w.Storage.prototype.setItem = write;
+    a.hold();
+    a.click('secret-hide');
+    const next = a.saved();
+    assert.equal(next.round.cursor, 1);
+    assert.equal(a.el('storage-notice').hidden, true);
+    for (const p of next.players) assert.equal(p.points, Number(old.round.impostorIds.includes(p.id)));
+  });
+
+  test(file + ': cancellation and keyboard/pointer overlap cannot advance a concealed role', t => {
+    const a = open(t);
+    a.start();
+    a.input('entry-name', 'P');
+    a.click('entry-confirm');
+    const initial = a.saved();
+    a.event('secret-show', 'pointerdown', { button: 0, pointerId: 7 });
+    a.advance(300);
+    a.event('secret-show', 'pointerup', { pointerId: 8 });
+    a.event('secret-show', 'keyup', { key: 'Enter' });
+    a.advance(700);
+    assert.equal(a.visible('secret-hide'), true);
+    a.w.dispatchEvent(new a.w.Event('pagehide'));
+    a.click('secret-hide');
+    a.click('entry-confirm');
+    a.click('order-confirm');
+    assert.deepEqual(a.saved(), initial);
+    assert.equal(a.el('secret-content').textContent.trim(), '');
+    a.event('secret-show', 'pointerdown', { button: 0, pointerId: 7 });
+    a.advance(850);
+    a.event('secret-show', 'pointercancel', { pointerId: 7 });
+    a.advance(500);
+    assert.equal(a.visible('secret-hide'), false);
+  });
+
+  test(file + ': going back keeps the draft, declining a new game preserves the existing session', t => {
+    const a = open(t);
+    a.start();
+    a.finishEntry();
+    const before = a.saved();
+    const b = open(t, before);
+    b.w.confirm = () => false;
+    b.start(3, ['A', 'B', 'C']);
+    assert.equal(b.visible('order-back'), true);
+    b.click('order-back');
+    b.input('playerCount', '4');
+    b.click('btn-begin-entry');
+    assert.deepEqual([0, 1, 2, 3].map(i => b.el('order-' + i).value), ['A', 'B', 'C', '']);
+    b.click('order-back');
+    b.click('back-to-menu');
+    b.click('btn-continue');
+    assert.deepEqual(b.saved(), before);
+  });
+}
+
+test('Classic: reveal both teams only on request, using the roster that played', t => {
+  const { app } = loadGame('index.html', classic);
+  const a = app();
+  t.after(a.close);
+  a.click('btn-test');
+  a.click('count-2');
+  a.click('info-none');
+  a.click('impostor-knows-role');
+  a.start(4);
+  a.finishEntry(4);
+  const played = a.saved().round;
+  const names = played.players.filter(p => played.impostorIds.includes(p.id)).map(p => p.name);
+  a.click('btn-manage');
+  const removed = played.players.findIndex(p => p.name === names[0]);
+  a.w.document.querySelector('[data-del="' + removed + '"]').click();
+  a.click('manage-save');
+  a.click('btn-new-round');
+  const review = a.el('round-roles');
+  assert.equal(review.textContent, '');
+  assert.equal(a.visible('review-toggle'), true);
+  a.click('review-toggle');
+  for (const value of [...names, played.word.word, played.impostorWord.word]) assert.ok(review.textContent.includes(value));
+  a.w.dispatchEvent(new a.w.Event('blur'));
+  assert.equal(review.textContent, '');
+  a.click('review-toggle');
+  a.click('res-cancel');
+  assert.equal(review.textContent, '');
+  assert.deepEqual(a.saved().round, played);
+  a.click('btn-new-round');
+  a.click('review-toggle');
+  a.click('res-yes');
+  assert.equal(review.textContent, '');
+  assert.equal(a.saved().players.filter(p => p.points === 1).length, 1);
+});
+
+test('Time: scrolling on the pad cancels a tentative start, stop and reset', t => {
+  const { app } = loadGame('time.html', time);
+  const a = app();
+  t.after(a.close);
+  a.start();
+  a.finishEntry();
+  let ms = 100;
+  Object.defineProperty(a.w.performance, 'now', { value: () => ms });
+  const pointer = type => a.event('time-pad', type, { pointerType: 'touch', pointerId: 1, button: 0 });
+  const swipe = () => { pointer('pointerdown'); ms += 200; pointer('pointercancel'); };
+  const tap = () => { pointer('pointerdown'); pointer('pointerup'); };
+  const value = () => a.el('time-value').textContent;
+  swipe();
+  assert.equal(value(), 'START');
+  tap();
+  ms += 800;
+  swipe();
+  assert.equal(value(), 'STOP');
+  tap();
+  assert.equal(value(), '1,0 s');
+  swipe();
+  assert.equal(value(), '1,0 s');
+  tap();
+  tap();
+  a.click('btn-new-round');
+  a.click('time-pad');
+  a.click('res-cancel');
+  assert.equal(value(), 'START');
+});

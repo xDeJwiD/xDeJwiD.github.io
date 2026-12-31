@@ -1,0 +1,18 @@
+{
+  "name": "impostor-v4-tests",
+  "private": true,
+  "scripts": {
+    "test": "node --test *.test.cjs",
+    "test:stress": "node stress.cjs",
+    "test:words": "node word-audit.cjs",
+    "test:browser": "node matrix.cjs browser.cjs",
+    "test:visual": "node matrix.cjs visual.cjs",
+    "test:all": "npm test && npm run test:words && npm run test:stress && npm run test:browser && npm run test:visual"
+  },
+  "devDependencies": {
+    "jsdom": "^30.1.1",
+    "pixelmatch": "7.2.0",
+    "playwright": "1.62.1",
+    "pngjs": "7.0.0"
+  }
+}

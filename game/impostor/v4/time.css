@@ -1,0 +1,60 @@
+/* Use the same neon accents on a dark timer surface. */
+.time-range { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px; }
+.time-range input { width:100%; min-width:0; }
+#view-lobby { justify-content:flex-start; }
+#time-pad {
+  /* The timer and expanded scores share the space above the controls. */
+  flex: 1 0 140px;
+  min-height: min-content;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 20px;
+  touch-action: manipulation;
+  user-select: none;
+  background: radial-gradient(ellipse at center, var(--glow), transparent 68%), var(--input);
+  color: var(--face);
+  box-shadow: 0 calc(var(--depth) - var(--press)) 0 var(--edge),
+    0 0 18px var(--glow), inset 0 0 0 2px var(--face);
+}
+/* The labels change on contact. Keep the same touch target through pointerup in Firefox. */
+#time-pad > * { pointer-events:none; }
+#time-value { font-size:clamp(52px,15vw,120px); line-height:1.15; }
+#time-help { font-size:16px; color:var(--text); }
+/* Follow the panel's inner curve: 48px minus 2px border and 8px padding. */
+#time-pad { border-top-left-radius:calc(var(--menu-radius) - 10px); border-top-right-radius:calc(var(--menu-radius) - 10px); }
+#view-lobby details summary { text-align:center; color:var(--muted); padding:12px; cursor:pointer; }
+#view-lobby details[open] { flex: 1.5 0 158px; overflow-y: auto; }
+#view-lobby details[open] summary {
+  position: sticky;
+  top: 0;
+  background: var(--card);
+  padding-block: 6px;
+}
+#view-lobby table { width: 100%; }
+#view-lobby .stat-ava { width: clamp(36px, 6dvh, 72px); height: clamp(36px, 6dvh, 72px); }
+#view-lobby > .divider { display:none; }
+
+@media (orientation: landscape) and (max-height: 540px) and (min-width: 460px) {
+  #view-lobby {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-rows: auto auto auto;
+    align-items: center;
+    padding: var(--panel-end) 14px;
+  }
+  #time-pad {
+    grid-row: 1 / 4;
+    align-self: stretch;
+    border-radius: var(--btn-radius);
+    padding: 10px;
+  }
+  #time-value { font-size: clamp(26px, 6vw, 42px); }
+  #view-lobby > .row { margin-top: 0; }
+  #view-lobby > .row .btn { padding: 8px; min-height: 46px; }
+  #view-lobby > .row:last-child { align-self: start; }
+  #view-lobby > details { align-self: end; min-width: 0; }
+  #view-lobby:has(details[open]) { grid-template-rows: minmax(94px, 1fr) auto auto; }
+  #view-lobby details[open] { contain: size; align-self: stretch; }
+}
